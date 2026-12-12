@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Engine Chop - Bit Flip</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{font-family:'Inter',sans-serif;background:#16191e;color:#d1d5db;user-select:none}
+.mono{font-family:'JetBrains Mono',monospace}
+.bg-game{background-color:#1b1e24}
+.bg-card{background-color:#232730}
+.border-game{border-color:#323846}
+.text-accent{color:#f3ad38}
+.bg-accent{background-color:#f3ad38}
+.glow-accent{box-shadow:0 0 15px rgba(243,173,56,.4)}
+.bit-card{transition:all .15s}
+.bit-card:active{transform:scale(.95)}
+.bit-card.active{background-color:#2a303d;border-color:#f3ad38;color:#fff;box-shadow:inset 0 0 10px rgba(243,173,56,.15),0 0 15px rgba(243,173,56,.25)}
+.timer-progress{transition:width .05s linear}
+@keyframes flashGreen{0%,100%{background-color:#1b1e24}50%{background-color:rgba(34,197,94,.15)}}
+@keyframes flashRed{0%,100%{background-color:#1b1e24}50%{background-color:rgba(239,68,68,.2)}}
+.flash-success{animation:flashGreen .4s ease-in-out}
+.flash-fail{animation:flashRed .4s ease-in-out}
+</style>
+</head>
+<body class="h-screen w-screen flex flex-col justify-between overflow-hidden">
+<div id="game-container" class="bg-game flex-1 flex flex-col justify-between p-6 sm:p-10 relative">
+  <header class="flex justify-between items-center text-sm font-medium">
+    <div class="text-accent font-bold text-lg mono">⚙ ENGINE CHOP</div>
+    <div class="text-gray-400 text-xs sm:text-sm font-mono"><span class="bg-gray-800 px-2 py-1 rounded border border-gray-700">Esc</span> to abort</div>
+  </header>
+  <div class="flex justify-between items-center text-sm sm:text-base font-semibold px-2 sm:px-8 mt-2">
+    <div class="text-gray-400 mono">Round <span id="current-round" class="text-white">1</span>/<span id="total-rounds">8</span></div>
+    <div class="flex items-center gap-2 text-gray-400"><span>Integrity</span><div id="integrity-dots" class="flex gap-1.5 ml-1"></div></div>
+  </div>
+  <main class="flex-1 flex flex-col items-center justify-center max-w-2xl mx-auto w-full my-auto">
+    <p class="text-gray-400 text-xs sm:text-sm mb-6 text-center">Flip the switches until their values add up to the number</p>
+    <div class="bg-card border border-game rounded-xl w-64 sm:w-80 h-36 sm:h-44 flex items-center justify-center shadow-2xl mb-8 sm:mb-12">
+      <span id="target-number" class="text-6xl sm:text-7xl font-extrabold text-white mono tracking-tighter">22</span>
+    </div>
+    <div id="bits" class="grid grid-cols-6 gap-2 sm:gap-4 w-full max-w-xl"></div>
+  </main>
+  <div class="w-full bg-gray-800 h-2 rounded-full overflow-hidden mt-6"><div id="timer-bar" class="bg-accent h-full w-full timer-progress"></div></div>
+</div>
+
+<div id="overlay" class="fixed inset-0 bg-black/80 backdrop-blur-sm hidden flex items-center justify-center p-4 z-50">
+  <div class="bg-game border border-game rounded-xl p-8 max-w-md w-full text-center shadow-2xl">
+    <h2 id="modal-title" class="text-3xl font-extrabold text-white mono mb-2"></h2>
+    <p id="modal-desc" class="text-gray-400 text-sm mb-6"></p>
+    <div class="bg-card p-4 rounded-lg border border-game mb-6 text-left space-y-3">
+      <div class="text-xs text-gray-400 font-bold uppercase tracking-wider">Minigame Settings</div>
+      <div class="flex justify-between items-center text-sm"><span>Timer per Round:</span>
+        <select id="setting-timer" class="bg-game border border-game rounded px-2 py-1 text-accent font-mono">
+          <option value="4">4 Seconds (Hard)</option><option value="6" selected>6 Seconds (Normal)</option><option value="8">8 Seconds (Easy)</option><option value="10">10 Seconds (Relaxed)</option>
+        </select></div>
+      <div class="flex justify-between items-center text-sm"><span>Total Rounds:</span>
+        <select id="setting-rounds" class="bg-game border border-game rounded px-2 py-1 text-accent font-mono">
+          <option value="5">5 Rounds</option><option value="8" selected>8 Rounds</option><option value="12">12 Rounds</option>
+        </select></div>
+      <div class="flex justify-between items-center text-sm"><span>Max Integrity:</span>
+        <select id="setting-integrity" class="bg-game border border-game rounded px-2 py-1 text-accent font-mono">
+          <option value="1">1 Attempt</option><option value="2" selected>2 Attempts</option><option value="3">3 Attempts</option>
+        </select></div>
+    </div>
+    <button onclick="restartGame()" class="w-full py-3 bg-accent hover:bg-yellow-500 text-gray-900 font-bold rounded-lg glow-accent mono uppercase tracking-wide cursor-pointer">Start Sequence</button>
+  </div>
+</div>
+
+<script>
+const BIT_VALUES=[32,16,8,4,2,1];
+let bits=[0,0,0,0,0,0];
+let config={roundTime:6,totalRounds:8,maxIntegrity:2};
+let currentRound=1,integrity=2,targetNumber=0,timerInterval=null,timeRemaining=6,isGameActive=false;
+const $=id=>document.getElementById(id);
+
+// build the 6 bit switches
+BIT_VALUES.forEach((v,i)=>{
+  const col=document.createElement('div');col.className='flex flex-col items-center gap-2';
+  col.innerHTML=`<span class="text-xs sm:text-sm font-mono text-gray-400">${v}</span>
+    <button id="bit-${i}" class="bit-card bg-card border border-game rounded-lg w-full aspect-square sm:h-24 flex items-center justify-center text-2xl sm:text-4xl font-bold text-gray-300 mono cursor-pointer">0</button>
+    <span class="text-xs font-mono text-gray-500">${i+1}</span>`;
+  col.querySelector('button').onclick=()=>toggleBit(i);
+  $('bits').appendChild(col);
+});
+
+function initGame(){
+  currentRound=1;
+  integrity=parseInt($('setting-integrity').value);
+  config.maxIntegrity=integrity;
+  config.roundTime=parseFloat($('setting-timer').value);
+  config.totalRounds=parseInt($('setting-rounds').value);
+  $('total-rounds').textContent=config.totalRounds;
+  updateIntegrityUI();
+  $('overlay').classList.add('hidden');
+  startRound();
+}
+function startRound(){
+  if(currentRound>config.totalRounds){endGame(true);return}
+  isGameActive=true;
+  $('current-round').textContent=currentRound;
+  bits=[0,0,0,0,0,0];updateBitsUI();
+  targetNumber=Math.floor(Math.random()*63)+1;
+  $('target-number').textContent=targetNumber;
+  clearInterval(timerInterval);
+  timeRemaining=config.roundTime;updateTimerUI();
+  const start=Date.now();
+  timerInterval=setInterval(()=>{
+    timeRemaining=Math.max(0,config.roundTime-(Date.now()-start)/1000);
+    updateTimerUI();
+    if(timeRemaining<=0){clearInterval(timerInterval);handleFail()}
+  },30);
+}
+function toggleBit(i){
+  if(!isGameActive)return;
+  bits[i]=bits[i]?0:1;updateBitsUI();
+  if(bits.reduce((s,b,k)=>s+b*BIT_VALUES[k],0)===targetNumber)handleSuccess();
+}
+function updateBitsUI(){
+  for(let i=0;i<6;i++){const b=$('bit-'+i);b.textContent=bits[i];b.classList.toggle('active',bits[i]===1)}
+}
+function updateIntegrityUI(){
+  const d=$('integrity-dots');d.innerHTML='';
+  for(let i=0;i<config.maxIntegrity;i++){
+    const dot=document.createElement('div');
+    dot.className='w-3.5 h-3.5 rounded-full '+(i<integrity?'bg-accent shadow-[0_0_8px_#f3ad38]':'bg-gray-700');
+    d.appendChild(dot);
+  }
+}
+function updateTimerUI(){$('timer-bar').style.width=(timeRemaining/config.roundTime*100)+'%'}
+function flashBg(cls){const g=$('game-container');g.classList.add(cls);setTimeout(()=>g.classList.remove(cls),400)}
+function handleSuccess(){
+  isGameActive=false;clearInterval(timerInterval);flashBg('flash-success');
+  currentRound++;setTimeout(startRound,250);
+}
+function handleFail(){
+  isGameActive=false;clearInterval(timerInterval);
+  integrity--;updateIntegrityUI();flashBg('flash-fail');
+  if(integrity<=0)setTimeout(()=>endGame(false),500);else setTimeout(startRound,600);
+}
+function endGame(win){
+  isGameActive=false;clearInterval(timerInterval);
+  $('modal-title').textContent=win?'SYSTEM BREACHED':'INTEGRITY COMPROMISED';
+  $('modal-title').className='text-3xl font-extrabold mono mb-2 tracking-wider '+(win?'text-green-400':'text-red-500');
+  $('modal-desc').textContent=win?`All ${config.totalRounds} integrity checks cleared. Access Granted.`:'Security lockdown initiated. Bit flip sequence aborted.';
+  $('overlay').classList.remove('hidden');
+}
+function restartGame(){initGame()}
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){endGame(false);return}
+  if(!isGameActive)return;
+  const k={'1':0,'2':1,'3':2,'4':3,'5':4,'6':5};
+  if(k.hasOwnProperty(e.key))toggleBit(k[e.key]);
+});
+window.onload=initGame;
+</script>
+</body>
+</html>

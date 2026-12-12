@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Lights Out</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Rajdhani:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');
+body{font-family:'Inter',sans-serif;background:#090a0f;background-image:radial-gradient(circle at 50% 30%,rgba(255,158,0,.08) 0%,transparent 60%);min-height:100vh;display:flex;align-items:center;justify-content:center;margin:0;padding:1rem;color:#d1d5db;user-select:none}
+.hud-font{font-family:'Rajdhani',sans-serif}
+.hud-card{background:rgba(22,25,35,.92);backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.08);box-shadow:0 25px 50px -12px rgba(0,0,0,.7),inset 0 1px 1px rgba(255,255,255,.1);width:100%;max-width:480px;position:relative;overflow:hidden}
+.grid-cell{position:relative;aspect-ratio:1;border-radius:8px;transition:all .15s;cursor:pointer;outline:none;border:1px solid rgba(60,68,88,.5);background:rgba(22,27,38,.8);box-shadow:inset 0 2px 4px rgba(0,0,0,.5)}
+.grid-cell:hover{border-color:rgba(255,158,0,.5);transform:translateY(-1px)}
+.grid-cell:active{transform:translateY(1px)}
+.grid-cell.lit{background:linear-gradient(135deg,#ffb300 0%,#ff8c00 50%,#e66000 100%);border-color:#ffd066;box-shadow:0 0 15px rgba(255,140,0,.6),0 0 30px rgba(255,140,0,.3),inset 0 1px 2px rgba(255,255,255,.8),inset 0 -2px 4px rgba(180,50,0,.6);animation:glow 2.5s infinite ease-in-out}
+.grid-cell.lit::after{content:'';position:absolute;top:2px;left:2px;right:2px;height:35%;background:linear-gradient(180deg,rgba(255,255,255,.45),rgba(255,255,255,0));border-radius:6px 6px 20px 20px;pointer-events:none}
+@keyframes glow{0%,100%{filter:brightness(1)}50%{filter:brightness(1.12)}}
+.progress-fill{transition:width .1s linear;box-shadow:0 0 10px rgba(255,140,0,.8)}
+</style>
+</head>
+<body>
+<div class="hud-card rounded-2xl p-6 sm:p-7 flex flex-col justify-between">
+  <div class="flex justify-between items-center mb-6">
+    <h1 class="hud-font text-2xl font-bold tracking-wider text-amber-500 uppercase">💡 LIGHTS OUT</h1>
+    <div class="flex items-center gap-2">
+      <button id="soundBtn" class="text-gray-400 hover:text-amber-400 p-1.5 rounded-md bg-white/5 border border-white/10 text-sm">🔊</button>
+      <button id="abortBtn" class="text-xs text-gray-400 hover:text-gray-200 bg-white/5 px-2.5 py-1 rounded-md border border-white/10">Esc to abort</button>
+    </div>
+  </div>
+  <div class="hud-font flex justify-between items-center text-lg font-bold mb-6 px-1">
+    <div class="text-gray-400">Attempt <span id="roundDisplay" class="text-amber-500">1</span></div>
+    <div class="text-gray-400">Lit <span id="litDisplay" class="text-amber-500">0</span></div>
+    <div class="text-gray-400">Moves <span id="movesDisplay" class="text-amber-500">0</span><span class="text-gray-500">/10</span></div>
+  </div>
+  <div id="grid" class="grid grid-cols-5 gap-2.5 sm:gap-3 mb-6 p-1"></div>
+  <p class="text-center text-xs sm:text-sm text-gray-400 mb-5">A press flips the cell and its four neighbours (Max 10 moves)</p>
+  <div class="space-y-1.5">
+    <div class="w-full bg-gray-800/80 rounded-full h-2 overflow-hidden p-0.5 border border-white/5"><div id="bar" class="progress-fill bg-gradient-to-r from-amber-500 to-orange-500 h-full rounded-full w-full"></div></div>
+    <div class="flex justify-end"><span id="timer" class="hud-font text-xs font-semibold text-gray-400">15.0s</span></div>
+  </div>
+  <div id="overlay" class="absolute inset-0 bg-black/85 backdrop-blur-md flex flex-col items-center justify-center p-6 hidden z-20">
+    <div id="oIcon" class="text-5xl mb-3"></div>
+    <h2 id="oTitle" class="hud-font text-3xl font-bold mb-2 tracking-wide"></h2>
+    <p id="oSub" class="text-sm text-gray-400 mb-6 text-center max-w-xs"></p>
+    <button id="restartBtn" class="hud-font text-base font-bold uppercase tracking-wider bg-gradient-to-r from-amber-500 to-orange-600 text-slate-950 px-6 py-2.5 rounded-lg active:scale-95">Play Again</button>
+  </div>
+</div>
+<script>
+const SIZE=5,MAX_MOVES=10,TOTAL_TIME=15.0;
+let board,moves=0,timeLeft=TOTAL_TIME,iv=null,active=false,attempt=1,sound=true,lastTick=-1,audioCtx=null;
+const $=id=>document.getElementById(id);
+const grid=$('grid');
+
+function ctx(){
+  if(!audioCtx){const A=window.AudioContext||window.webkitAudioContext;if(A)audioCtx=new A()}
+  if(audioCtx&&audioCtx.state==='suspended')audioCtx.resume();
+  return audioCtx;
+}
+function beep(type,f1,f2,dur,vol,start){
+  const c=ctx();if(!c)return;
+  const t=(start||0)+c.currentTime,o=c.createOscillator(),g=c.createGain();
+  o.type=type;o.frequency.setValueAtTime(f1,t);
+  if(f2)o.frequency.exponentialRampToValueAtTime(f2,t+dur);
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.001,t+dur);
+  o.connect(g);g.connect(c.destination);o.start(t);o.stop(t+dur);
+}
+function playSound(t){
+  if(!sound)return;
+  if(t==='click')beep('sine',420,160,.08,.25);
+  else if(t==='start')beep('triangle',220,660,.2,.2);
+  else if(t==='tick')beep('square',880,0,.04,.08);
+  else if(t==='win')[523.25,659.25,783.99,1046.5].forEach((f,i)=>beep('sine',f,0,.35,.22,i*.09));
+  else if(t==='lose')beep('sawtooth',280,70,.35,.25);
+}
+
+function createGrid(){
+  grid.innerHTML='';
+  for(let r=0;r<SIZE;r++)for(let c=0;c<SIZE;c++){
+    const b=document.createElement('button');b.className='grid-cell';
+    b.addEventListener('click',()=>cellClick(r,c));grid.appendChild(b);
+  }
+}
+function newRound(){
+  clearInterval(iv);moves=0;timeLeft=TOTAL_TIME;lastTick=-1;active=true;
+  $('overlay').classList.add('hidden');$('movesDisplay').textContent=0;$('roundDisplay').textContent=attempt;
+  makeBoard();updateUI();playSound('start');startTimer();
+}
+function makeBoard(){
+  board=Array.from({length:SIZE},()=>Array(SIZE).fill(false));
+  const steps=Math.floor(Math.random()*4)+3,chosen=new Set();
+  while(chosen.size<steps){
+    const r=Math.floor(Math.random()*SIZE),c=Math.floor(Math.random()*SIZE),k=r+','+c;
+    if(!chosen.has(k)){chosen.add(k);flip(r,c)}
+  }
+  if(countLit()===0)flip(2,2);
+}
+function flip(r,c){
+  [[0,0],[-1,0],[1,0],[0,-1],[0,1]].forEach(([dr,dc])=>{
+    const nr=r+dr,nc=c+dc;
+    if(nr>=0&&nr<SIZE&&nc>=0&&nc<SIZE)board[nr][nc]=!board[nr][nc];
+  });
+}
+function cellClick(r,c){
+  if(!active)return;
+  playSound('click');flip(r,c);moves++;$('movesDisplay').textContent=moves;updateUI();
+  if(countLit()===0){attempt++;endGame(true);return}
+  if(moves>=MAX_MOVES){attempt++;endGame(false,'FAILED! 10-move limit reached.')}
+}
+function countLit(){return board.flat().filter(Boolean).length}
+function updateUI(){
+  [...grid.children].forEach((b,i)=>b.classList.toggle('lit',board[Math.floor(i/SIZE)][i%SIZE]));
+  $('litDisplay').textContent=countLit();
+}
+function startTimer(){
+  showTimer();
+  iv=setInterval(()=>{
+    timeLeft-=.05;
+    if(timeLeft<=0){timeLeft=0;showTimer();attempt++;endGame(false,'FAILED! Out of time.')}
+    else showTimer();
+  },50);
+}
+function showTimer(){
+  $('timer').textContent=timeLeft.toFixed(1)+'s';
+  const p=Math.max(0,timeLeft/TOTAL_TIME*100);$('bar').style.width=p+'%';
+  const s=Math.ceil(timeLeft);
+  if(timeLeft<=5&&s!==lastTick&&timeLeft>0){lastTick=s;playSound('tick')}
+  $('bar').className='progress-fill bg-gradient-to-r h-full rounded-full '+(p<30?'from-red-500 to-orange-500':'from-amber-500 to-orange-500');
+}
+function endGame(win,msg){
+  active=false;clearInterval(iv);playSound(win?'win':'lose');
+  $('oIcon').textContent=win?'✓':'✕';
+  $('oTitle').textContent=win?'SUCCESS!':'FAILED!';
+  $('oTitle').className='hud-font text-3xl font-bold mb-1 tracking-wide '+(win?'text-amber-400':'text-red-500');
+  $('oSub').textContent=win?`All lights extinguished in ${moves} move${moves===1?'':'s'}!`:msg;
+  $('overlay').classList.remove('hidden');
+}
+$('restartBtn').addEventListener('click',newRound);
+$('abortBtn').addEventListener('click',newRound);
+$('soundBtn').addEventListener('click',()=>{sound=!sound;$('soundBtn').textContent=sound?'🔊':'🔇'});
+window.addEventListener('keydown',e=>{if(e.key==='Escape')newRound()});
+window.onload=()=>{createGrid();newRound()};
+</script>
+</body>
+</html>

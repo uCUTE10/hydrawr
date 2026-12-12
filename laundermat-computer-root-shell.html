@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Laundermat Computer - Root Shell</title>
+<style>
+:root{color-scheme:dark;--bg:#07090d;--panel:#0d1016;--line:#262a33;--text:#e8e9ec;--dim:#8b909b;--acc:#ff9d0a;--bad:#ff4d4d;--ok:#3ddc84}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+body{display:flex;align-items:center;justify-content:center}
+#win{width:min(900px,100%);height:min(720px,100%);background:var(--panel);border:1px solid var(--line);display:flex;flex-direction:column;padding:18px 22px;position:relative}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace}
+.top{display:flex;justify-content:space-between;align-items:center;padding-bottom:14px;border-bottom:1px solid var(--line)}
+.title{color:var(--acc);font-weight:700;letter-spacing:.08em}
+.dim{color:var(--dim);font-size:14px}
+.stat{display:flex;justify-content:space-between;align-items:center;margin-top:14px;font-size:15px;color:var(--dim)}
+.stat b{color:var(--acc)}
+.status{color:var(--text)}.status.warn{color:var(--acc)}
+.dots span{display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--acc);margin-left:6px}
+.dots span.off{background:#30343d}
+#pw{position:relative;margin-top:70px}
+#inp{position:absolute;inset:0;width:100%;height:100%;opacity:0;font-size:16px;border:0;cursor:text}
+#prompt{border:1px solid var(--line);padding:26px 24px;font-size:26px;color:var(--acc);white-space:pre;overflow:hidden}
+#prompt .done{color:var(--text)}#prompt .rest{color:var(--dim)}
+#prompt .cur{background:var(--acc);color:#000}
+#prompt.shake{animation:sh .18s;border-color:var(--bad)}
+@keyframes sh{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.bufhead{display:flex;justify-content:space-between;margin-top:20px;font-size:14px;color:var(--dim)}
+.slot{height:38px;margin-top:8px;border:1px solid var(--line);padding:0 18px;display:flex;align-items:center;font-size:15px;background:#12151c}
+.slot.empty{background:transparent}
+.hint{margin-top:auto;text-align:center;color:var(--dim);font-size:14px;padding:16px 0}
+.bar{display:flex;align-items:center;gap:14px}
+.track{flex:1;height:7px;background:#23262e}
+#fill{height:100%;background:var(--acc);width:100%}
+#time{width:48px;text-align:right;font-size:14px;color:var(--dim)}
+#ov{position:absolute;inset:0;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;text-align:center;padding:20px}
+#ov h2{margin:6px 0 0;font-size:19px;font-weight:600}
+#ov p{margin:0;color:var(--dim);font-size:14px;max-width:420px}
+#ov .ic{width:48px;height:48px;border:2px solid var(--acc);border-radius:8px;display:flex;align-items:center;justify-content:center;color:var(--acc);font-size:20px}
+#ov.lose .ic{border-color:var(--bad);color:var(--bad);border-radius:50%}
+#ov.win .ic{border-color:var(--ok);color:var(--ok);border-radius:50%}
+button{margin-top:10px;background:var(--acc);color:#000;border:0;padding:10px 22px;font-weight:700;cursor:pointer;font-size:15px}
+.hide{display:none!important}
+</style>
+</head>
+<body>
+<div id="win">
+  <div class="top"><span class="title">&#9002;_ LAUNDERMAT COMPUTER</span><span class="dim"><span id="rd"></span> · Esc to abort</span></div>
+  <div class="stat"><span>Executed <b id="ex">0/12</b></span><span id="st" class="status">Type the top command</span><span>Errors <span class="dots" id="dots"></span></span></div>
+  <div id="pw"><div id="prompt" class="mono"></div><input id="inp" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Type the command here"></div>
+  <div class="bufhead"><span>Buffer</span><span id="bc">0/4 queued</span></div>
+  <div id="slots"></div>
+  <div class="hint">Type exactly what you see, spaces and symbols included. A wrong key is not taken</div>
+  <div class="bar"><div class="track"><div id="fill"></div></div><span id="time" class="mono">60.0s</span></div>
+  <div id="ov"><div class="ic">&gt;_</div><h2 id="ovh">Shell opened. Commands incoming..</h2><p id="ovp">Type each command exactly before the buffer fills. Wrong keys count as errors.</p><button id="go">Start</button></div>
+</div>
+<script>
+const TOTAL=12,MAXBUF=4,MAXERR=3,TIME=60,ROUNDS=5;
+let round=1,cur,typed,queue,done,errs,left,spawned,run,tLast,spawnT,last="";
+const $=id=>document.getElementById(id);
+
+function pick(){
+  const r=a=>a[Math.floor(Math.random()*a.length)],n=(a,b)=>a+Math.floor(Math.random()*(b-a+1));
+  const W=["vault","admin","root","shadow","backup","secret","config","server","data","logs","cache","users","keys","token","system","proxy","mail","web"];
+  const T=[
+    ()=>"ping "+n(100,999)+"."+n(100,999)+"."+n(100,999),
+    ()=>"cd /"+r(W),
+    ()=>"cat "+r(W)+".txt",
+    ()=>"kill -9 "+n(100,9999),
+    ()=>"rm "+r(W)+".log",
+    ()=>"chmod +x "+r(W)+".sh",
+    ()=>"tail -f "+r(W)+".log",
+    ()=>"ssh root@"+r(W),
+    ()=>"grep "+r(W)+" "+r(W)+".txt",
+    ()=>"mkdir "+r(W),
+    ()=>"nano "+r(W)+".conf",
+    ()=>"ls /"+r(W),
+    ()=>"cp "+r(W)+".txt "+r(W)+".bak",
+    ()=>"nmap "+n(10,99)+"."+n(10,99)+"."+n(10,99)
+  ];
+  const S=["id","pwd","whoami","ls -la","uname -a","ps aux","df -h","history -c","crontab -l","ifconfig eth0","sudo su -"];
+  let c;
+  do{c=Math.random()<.75?r(T)():r(S)}while(c===last);
+  last=c;return c;
+}
+function start(){
+  queue=[pick(),pick()];cur=pick();typed=0;done=0;errs=0;left=TIME;spawned=3;run=true;
+  spawnT=2.0-(round-1)*0.2;tLast=performance.now();
+  $("ov").classList.add("hide");render();requestAnimationFrame(tick);$("inp").focus();
+}
+function esc(s){return s.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/ /g,"&nbsp;")}
+function render(){
+  const full=queue.length;
+  $("ex").textContent=done+"/"+TOTAL;$("rd").textContent="Round "+round+"/"+ROUNDS;
+  $("dots").innerHTML=[0,1,2].map(i=>"<span class='"+(i<MAXERR-errs?"":"off")+"'></span>").join("");
+  const st=$("st");st.className="status";
+  st.textContent=full>=MAXBUF?"Buffer overflow":full===MAXBUF-1?"Buffer almost full":"Type the top command";
+  if(full>=MAXBUF-1)st.classList.add("warn");
+  $("prompt").innerHTML="root@vault:~# <span class='done'>"+esc(cur.slice(0,typed))+"</span>"+(typed<cur.length?"<span class='cur'>"+esc(cur[typed])+"</span><span class='rest'>"+esc(cur.slice(typed+1))+"</span>":"");
+  let s="";for(let i=0;i<MAXBUF;i++)s+=queue[i]?"<div class='slot mono'>"+esc(queue[i])+"</div>":"<div class='slot empty'></div>";
+  $("slots").innerHTML=s;$("bc").textContent=full+"/"+MAXBUF+" queued";
+}
+function tick(t){
+  if(!run)return;
+  const dt=(t-tLast)/1000;tLast=t;left-=dt;spawnT-=dt;
+  if(spawnT<=0&&spawned<TOTAL){
+    if(queue.length>=MAXBUF)return end(false,"Shell lost. Buffer overflow or too many errors.");
+    queue.push(pick());spawned++;spawnT=Math.max(.9,2.0-done*.05-(round-1)*.2);render();
+  }
+  $("fill").style.width=Math.max(0,left/TIME*100)+"%";$("time").textContent=Math.max(0,left).toFixed(1)+"s";
+  if(left<=0)return end(false,"Shell lost. Connection timed out.");
+  requestAnimationFrame(tick);
+}
+function end(win,msg){
+  run=false;if(win)round=1;
+  const o=$("ov");o.className=win?"win":"lose";
+  o.querySelector(".ic").textContent=win?"✓":"✕";
+  $("ovh").textContent=win?"Root access granted.":msg;
+  $("ovp").textContent=win?"All "+TOTAL+" commands executed with "+errs+" error"+(errs===1?"":"s")+". Time left: "+Math.max(0,left).toFixed(1)+"s.":"Executed "+done+"/"+TOTAL+" commands.";
+  $("go").textContent=win?"Play again":"Retry";$("go").classList.remove("hide");
+}
+window.addEventListener("keydown",e=>{
+  if(!run){if(e.key==="Enter"&&!$("go").classList.contains("hide"))intro();return}
+  if(e.key==="Escape")end(false,"Shell aborted.");
+});
+const inp=$("inp");
+document.addEventListener("click",()=>{if(run)inp.focus()});
+inp.addEventListener("input",()=>{const v=inp.value;inp.value="";if(!run)return;for(const ch of v){if(!run)break;press(ch)}});
+function press(k){
+  k=k.toLowerCase();
+  if(k===cur[typed]){
+    typed++;
+    if(typed===cur.length){
+      done++;typed=0;
+      if(done>=TOTAL){render();return round<ROUNDS?next():end(true)}
+      if(queue.length){cur=queue.shift()}else{cur=pick();spawned++}
+    }
+  }else{
+    errs++;const p=$("prompt");p.classList.remove("shake");void p.offsetWidth;p.classList.add("shake");
+    if(errs>=MAXERR){render();return end(false,"Shell lost. Buffer overflow or too many errors.")}
+  }
+  render();
+}
+$("go").onclick=intro;
+function intro(){
+  const o=$("ov");o.className="";o.classList.remove("hide");
+  o.querySelector(".ic").textContent=">_";
+  $("ovh").textContent=round>1?"Round "+round+". Shell opened. Commands incoming..":"Shell opened. Commands incoming..";
+  $("ovp").textContent="Type each command exactly before the buffer fills. Wrong keys count as errors.";
+  $("go").classList.add("hide");inp.focus();setTimeout(start,1400);
+}
+function next(){run=false;round++;intro()}
+intro();
+</script>
+</body>
+</html>

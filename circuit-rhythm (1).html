@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Circuit Rhythm</title>
+<style>
+:root{--bg:#262b33;--panel:#2d333c;--line:#4a515c;--y:#ffd91a;--t:#f2f2f2;--mut:#aab0b9;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#111;color:var(--t);font-family:"Segoe UI",system-ui,sans-serif;user-select:none}
+#app{max-width:580px;height:100%;margin:0 auto;background:var(--bg);display:flex;flex-direction:column;position:relative;overflow:hidden}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 12px;border-bottom:1px solid var(--line);font-size:13px}
+.logo{color:var(--y);font-weight:700;letter-spacing:1px;display:flex;align-items:center;gap:8px}
+.ring{width:14px;height:14px;border:2px solid var(--y);border-radius:50%;position:relative}
+.ring:after{content:"";position:absolute;inset:2px;background:var(--y);border-radius:50%}
+#esc{color:var(--mut);cursor:pointer;font-size:12px}
+#hud{display:flex;justify-content:space-between;padding:14px 12px 8px;font-size:12px;color:var(--mut)}
+#hud b{color:var(--y);margin-left:4px}
+.dots i{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--y);margin-left:4px}
+.dots i.off{background:#555}
+#stage{flex:1;position:relative;min-height:0}
+canvas{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%)}
+#keys{display:flex;justify-content:center;gap:8px;padding:10px 0}
+.k{width:54px;height:40px;border:1px solid var(--line);border-radius:6px;background:#3a414b;display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--t);cursor:pointer}
+.k.on{background:var(--y);color:#222}
+#bar{margin:4px 12px 0;height:5px;background:#555;border-radius:3px;overflow:hidden}
+#fill{height:100%;width:0;background:var(--y)}
+#status{text-align:center;font-size:12px;color:var(--mut);padding:8px 0 12px}
+#overlay{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;top:46px;cursor:pointer}
+#overlay h2{font-size:15px;margin:22px 0 8px}
+#overlay p{font-size:12px;color:var(--mut);margin:0}
+.big{width:44px;height:44px;border:4px solid var(--y);border-radius:50%;position:relative}
+.big:after{content:"";position:absolute;inset:7px;border:4px solid var(--y);border-radius:50%}
+.big.ok:after,.big.bad:after{border:0;inset:0;color:var(--y);font-size:26px;line-height:36px;font-weight:700}
+.big.ok:after{content:"✓"}.big.bad:after{content:"✕"}
+.big.ok,.big.bad{width:48px;height:48px}
+#overlay small{margin-top:16px;color:var(--y);font-size:12px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header><div class="logo"><span class="ring"></span>CIRCUIT RHYTHM</div><div id="esc">Esc to abort</div></header>
+  <div id="hud">
+    <div>Score<b id="score">0</b></div>
+    <div>Combo<b id="combo">0</b></div>
+    <div><span>Missed<span class="dots" id="missed"></span></span> &nbsp; <span>Wrong<span class="dots" id="wrong"></span></span></div>
+  </div>
+  <div id="stage"><canvas id="cv"></canvas></div>
+  <div id="keys"></div>
+  <div id="bar"><div id="fill"></div></div>
+  <div id="status">Get ready...</div>
+  <div id="overlay"></div>
+</div>
+<script>
+const KEYS=['A','S','D','J','K','L'],TOTAL=45,SPEED=0.615,HYF=0.895,MAXMISS=3,MAXWRONG=1;
+const PATTERN=[[3.09,2],[3.49,0],[3.86,1],[4.26,1],[4.66,2],[5.06,4],[5.42,4],[5.82,5],[6.19,4],[6.59,0],[6.99,2],[7.39,1],[7.79,2],[8.16,1],[8.56,5],[8.92,0],[9.32,3],[9.72,4],[10.09,3],[10.49,2],[10.86,1],[11.26,3],[11.66,0],[12.06,5],[12.46,2],[12.82,5],[13.22,4],[13.62,5],[13.99,1],[14.39,4],[14.79,5],[15.16,5],[15.56,0],[15.96,3],[16.32,5],[16.72,1],[17.12,1],[17.52,2],[17.92,2],[18.29,5],[18.66,1],[19.06,1],[19.46,0],[19.86,4],[20.22,3]];
+function clock(){return (performance.now()-t0)/1000}
+const cv=document.getElementById('cv'),ctx=cv.getContext('2d');
+const $=id=>document.getElementById(id);
+const W=420,H=640;let notes,t0,state='idle',score,combo,missed,wrong,hit,judge,flash=[0,0,0,0,0,0],AC;
+const keysEl=$('keys');
+KEYS.forEach((k,i)=>{const d=document.createElement('div');d.className='k';d.textContent=k;d.id='k'+i;
+  d.addEventListener('pointerdown',e=>{e.preventDefault();press(i)});
+  d.addEventListener('pointerup',()=>$('k'+i).classList.remove('on'));keysEl.appendChild(d)});
+
+function resize(){
+  // Fixed logical play field (W x H): note speed and spacing never depend on the screen.
+  // The field is only scaled visually (uniformly) to fit the stage.
+  const s=$('stage'),sc=Math.min(s.clientWidth/W,s.clientHeight/H)||1,dpr=window.devicePixelRatio||1;
+  cv.style.width=W*sc+'px';cv.style.height=H*sc+'px';
+  cv.width=Math.round(W*sc*dpr);cv.height=Math.round(H*sc*dpr);
+  ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+}
+addEventListener('resize',resize);addEventListener('orientationchange',()=>setTimeout(resize,100));
+
+function beep(f,d=0.07,v=0.05){return;try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();const o=AC.createOscillator(),g=AC.createGain();
+  o.type='square';o.frequency.value=f;g.gain.value=v;o.connect(g);g.connect(AC.destination);o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001,AC.currentTime+d);o.stop(AC.currentTime+d)}catch(e){}}
+
+function overlay(kind,title,sub,small){
+  const o=$('overlay');o.style.display='flex';
+  o.innerHTML=`<div class="big ${kind}"></div><h2>${title}</h2><p>${sub||''}</p>${small?'<small>'+small+'</small>':''}`;
+}
+function dots(id,n,max){$(id).innerHTML=Array.from({length:max},(_,i)=>`<i class="${i<max-n?'':'off'}"></i>`).join('')}
+
+function intro(){state='idle';overlay('', 'Circuit unstable. Synchronization required..','Hit the notes in sync with the beat','Click or press any key to start')}
+
+function start(){
+  resize();
+  score=0;combo=0;missed=0;wrong=0;hit=0;judge=null;
+  notes=PATTERN.map(p=>({time:p[0],lane:p[1],done:false}));
+  try{AC=AC||new (window.AudioContext||window.webkitAudioContext)();AC.resume()}catch(e){}
+  state='play';t0=performance.now();
+  $('overlay').style.display='none';
+  upd();$('status').textContent='Get ready...';dots('missed',0,MAXMISS);dots('wrong',0,MAXWRONG);
+  requestAnimationFrame(loop);
+}
+function upd(){$('score').textContent=score;$('combo').textContent=combo;dots('missed',missed,MAXMISS);dots('wrong',wrong,MAXWRONG);
+  $('fill').style.width=(hit/TOTAL*100)+'%';
+  if(state==='play')$('status').textContent=hit?`Hit ${TOTAL} notes`:'Get ready...';}
+
+function setJudge(txt,lane){judge={txt,lane,t:performance.now()}}
+function press(l){
+  if(state!=='play'){if(state==='idle'||state==='end')start();return}
+  const now=clock();
+  $('k'+l).classList.add('on');setTimeout(()=>$('k'+l).classList.remove('on'),90);
+  flash[l]=1;
+  let best=null,bd=1;
+  for(const n of notes){if(n.done||n.lane!==l)continue;const d=Math.abs(n.time-now);if(d<bd){bd=d;best=n}}
+  if(best&&bd<=0.1){
+    best.done=true;hit++;combo++;
+    let name,pts;
+    if(bd<0.035){name='PERFECT';pts=200}else if(bd<0.07){name='GREAT';pts=150}else{name='GOOD';pts=100}
+    score+=pts+Math.min(combo,50)*10;
+    setJudge(name,l);beep(520+l*90,0.08);upd();
+    if(hit>=TOTAL-0&&notes.every(n=>n.done))finish(true);
+  }else{
+    wrong++;combo=0;setJudge('WRONG',l);beep(120,0.15,0.07);upd();
+    if(wrong>=MAXWRONG)finish(false);
+  }
+}
+function finish(win){
+  if(state!=='play')return;state='end';if(win)[660,880,1100].forEach((f,i)=>setTimeout(()=>beep(f,0.18,0.06),i*130));
+  setTimeout(()=>{win?overlay('ok','Synchronization complete. Circuit stabilized.','','Click or press any key to play again')
+    :overlay('bad','Synchronization failed. Circuit overloaded.','Final score '+score,'Click or press any key to retry')},400);
+}
+function loop(){
+  if(state!=='play'&&state!=='end')return;
+  const now=clock(),hy=H*HYF,top=0,lw=W/6;
+  ctx.clearRect(0,0,W,H);
+  // lanes
+  for(let i=0;i<6;i++){
+    ctx.fillStyle=`rgba(255,255,255,${0.04+flash[i]*0.12})`;ctx.fillRect(i*lw+1,0,lw-2,H);
+    flash[i]=Math.max(0,flash[i]-0.08);
+    ctx.fillStyle='rgba(255,255,255,0.12)';ctx.fillRect(i*lw,0,3,H);
+  }
+  ctx.fillRect(W-3,0,3,H);
+  // notes
+  for(const n of notes){
+    if(n.done)continue;
+    if(state==='play'&&now-n.time>0.1){n.done=true;missed++;combo=0;setJudge('MISS',n.lane);beep(90,0.18,0.07);upd();
+      if(missed>=MAXMISS)finish(false);continue}
+    const y=hy-(n.time-now)*SPEED*H;
+    if(y<-20||y>H)continue;
+    ctx.fillStyle='#ffd91a';
+    const x=n.lane*lw+lw*0.15,w=lw*0.7,h=18;
+    ctx.beginPath();ctx.roundRect(x,y-h/2,w,h,4);ctx.fill();
+  }
+  // hit line
+  ctx.fillStyle='#ffd91a';ctx.fillRect(0,hy-2,W,4);
+  // judgement
+  if(judge&&performance.now()-judge.t<500){
+    ctx.globalAlpha=1-(performance.now()-judge.t)/500;
+    ctx.fillStyle=judge.txt==='WRONG'||judge.txt==='MISS'?'#ff6b5a':'#ffd91a';
+    ctx.font='700 12px "Segoe UI",sans-serif';ctx.textAlign='center';
+    ctx.fillText(judge.txt,judge.lane*lw+lw/2,hy-14);ctx.globalAlpha=1;
+  }
+  if(state==='play'&&notes.every(n=>n.done)&&missed<MAXMISS&&wrong<MAXWRONG)finish(true);
+  requestAnimationFrame(loop);
+}
+function abort(){if(state==='play'){state='idle'}intro()}
+addEventListener('keydown',e=>{
+  if(e.repeat)return;
+  if(e.key==='Escape'){abort();return}
+  const i=KEYS.indexOf(e.key.toUpperCase());
+  if(state!=='play'){if(e.key.length===1||e.key==='Enter'||e.key===' ')start();return}
+  if(i>=0)press(i);
+});
+addEventListener('keyup',e=>{const i=KEYS.indexOf(e.key.toUpperCase());if(i>=0)$('k'+i).classList.remove('on')});
+$('overlay').addEventListener('pointerdown',()=>{if(state!=='play')start()});
+$('esc').addEventListener('click',abort);
+dots('missed',0,MAXMISS);dots('wrong',0,MAXWRONG);resize();intro();
+</script>
+</body>
+</html>
